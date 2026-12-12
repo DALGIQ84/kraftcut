@@ -1756,19 +1756,21 @@ html { touch-action: manipulation; }
     }
     var changed = false;
     function shiftAll(items, ax, dv) { if (!dv) return; changed = true; items.forEach(function (it) { it[ax] += dv; }); }
-    function run(items, root) {
+    function run(items, root, mode) {
       if (items.length < 2) return;
       var gx = groupsOn(items, 'x'), gy = groupsOn(items, 'y');
       // Първо се реже по дългата страна на листа на ленти (както в OptiCut), после всяка лента на детайли.
       var ax = root ? (gy.length >= 2 ? 'y' : 'x') : (gx.length >= gy.length ? 'x' : 'y'), gs = ax === 'x' ? gx : gy;
       if (gs.length < 2) return;
-      gs.forEach(function (g) { run(g, false); });
+      gs.forEach(function (g) { run(g, false, mode); });
       var lo = ax === 'x' ? 'x0' : 'y0', hi = ax === 'x' ? 'x1' : 'y1';
       var kids = gs.map(function (g) { var b = bbox(g); return { g: g, s: b[lo], e: b[hi], ext: b[hi] - b[lo], bw: b.x1 - b.x0, bh: b.y1 - b.y0, area: g.reduce(function (a, it) { return a + it.w * it.h; }, 0) }; });
       kids.sort(function (p, q) { return p.s - q.s; });
       var gaps = []; for (var i = 0; i < kids.length - 1; i++) gaps.push(kids[i + 1].s - kids[i].e);
       // Първи е най-високият детайл (той определя линията на рязане на лентата), при равна височина - най-широкият.
-      var ord = kids.slice().sort(function (p, q) { return (q.bh - p.bh) || (q.bw - p.bw) || (q.area - p.area) || (p.s - q.s); });
+      kids.forEach(function (kd) { kd.pk = mode === 1 ? kd.bw * kd.bh - kd.area : 0; kd.pk = kd.pk > 0.2 * kd.bw * kd.bh ? kd.pk : 0; });
+      // mode 1: лентата с голямо празно място в нея е последна, за да се слее празното с остатъка в края на листа, а не да остане между детайлите
+      var ord = kids.slice().sort(function (p, q) { return (!!p.pk - !!q.pk) || (p.pk - q.pk) || (q.bh - p.bh) || (q.bw - p.bw) || (q.area - p.area) || (p.s - q.s); });
       var cur = kids[0].s;
       ord.forEach(function (kd, j) { shiftAll(kd.g, ax, cur - kd.s); cur += kd.ext + (gaps[j] || 0); });
     }
@@ -1791,14 +1793,27 @@ html { touch-action: manipulation; }
     }
     return bins.map(function (b) {
       if (b.items.length < 3) return b;
-      var items = b.items.map(function (it) { var c = {}, key; for (key in it) c[key] = it[key]; return c; });
-      changed = false;
-      run(items, true);
-      if (!changed) return b;
-      var c = {}, key;
-      for (key in b) c[key] = b[key];
-      c.items = items; c.free = freeOf(b, items);
-      return c;
+      function attempt(mode) {
+        var items = b.items.map(function (it) { var c = {}, key; for (key in it) c[key] = it[key]; return c; });
+        changed = false;
+        run(items, true, mode);
+        if (!changed) return null;
+        var c = {}, key;
+        for (key in b) c[key] = b[key];
+        delete c._E; delete c._En;
+        c.items = items; c.free = freeOf(b, items);
+        return c;
+      }
+      // Първо най-високият детайл е отпред (както в OptiCut). Ако това разкъсва големия остатък на листа,
+      // се взима подредба, която пази остатъка цял (това е смисълът на търсенето); ако и тя не го пази, листът остава както е намерен.
+      function bigFree(x) { var m = 0; x.free.forEach(function (f) { var ar = (f.w - b.k) * (f.h - b.k); if (ar > m) m = ar; }); return m; }
+      var b0 = {}, kk;
+      for (kk in b) b0[kk] = b[kk];
+      delete b0._E; delete b0._En; b0.free = freeOf(b, b.items); // свободните места се броят наново, за да се види действителният остатък
+      var cands = [attempt(0), attempt(1), b0].filter(function (c) { return c; }), Eb = 0, Fb = 0, bestC = null;
+      cands.forEach(function (c) { c._e = maxEdgeRect(c); c._f = bigFree(c); if (c._e > Eb) Eb = c._e; if (c._f > Fb) Fb = c._f; });
+      cands.some(function (c) { if (c._e >= Eb * 0.98 && c._f >= Fb * 0.98) { bestC = c; return true; } return false; });
+      return bestC || b0;
     });
   }
   // Разгъва блоковете от групи в отделните детайли (копие, решението на алгоритъма не се променя).
@@ -3933,7 +3948,7 @@ html { touch-action: manipulation; }
   })();
 
   /* ---- горна лента: менюта ---- */
-  var APP_VERSION = '109';
+  var APP_VERSION = '110';
   (function () {
     var m = document.getElementById('fileMsg'), t = null; if (!m || !window.MutationObserver) return;
     new MutationObserver(function () { m.title = m.textContent; clearTimeout(t); if (m.textContent) t = setTimeout(function () { m.textContent = ''; }, /^⚠/.test(m.textContent) ? 60000 : 9000); }).observe(m, { childList: true, characterData: true, subtree: true });
