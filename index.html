@@ -2482,7 +2482,8 @@ html { touch-action: manipulation; }
     try {
       var a = PAGE_SRC.indexOf('/*CORE_' + 'BEGIN*/'), b = PAGE_SRC.indexOf('/*CORE_' + 'END*/');
       if (a < 0 || b < 0 || typeof Worker !== 'function') return;
-      var n = Math.max(0, Math.min(7, (navigator.hardwareConcurrency || 2) - 1));
+      // Само около половината от ядрата: останалите остават свободни, за да не се давят другите програми в KRAFTPROJECT, докато KRAFTCUT търси.
+      var hc = navigator.hardwareConcurrency || 2, n = hc <= 2 ? hc - 1 : Math.max(1, Math.min(7, Math.floor(hc / 2) - 1));
       if (!n) return;
       var code = "'use strict';\n" + PAGE_SRC.slice(a, b) + '\n(' + workerMain.toString() + ')();';
       var url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -3948,7 +3949,7 @@ html { touch-action: manipulation; }
   })();
 
   /* ---- горна лента: менюта ---- */
-  var APP_VERSION = '110';
+  var APP_VERSION = '111';
   (function () {
     var m = document.getElementById('fileMsg'), t = null; if (!m || !window.MutationObserver) return;
     new MutationObserver(function () { m.title = m.textContent; clearTimeout(t); if (m.textContent) t = setTimeout(function () { m.textContent = ''; }, /^⚠/.test(m.textContent) ? 60000 : 9000); }).observe(m, { childList: true, characterData: true, subtree: true });
