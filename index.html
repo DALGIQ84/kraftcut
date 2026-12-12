@@ -2353,6 +2353,7 @@ html { touch-action: manipulation; }
   }
 
   function reportText() {
+    ensureFresh();
     if (!lastResult || !lastResult.res.length) return '';
     var r = lastResult, t = 'РАЗКРОЙ · ' + (r.mode === 'nest' ? 'нестинг' : 'форматен трион') + '\nЛистове: ' + r.sheets + ' · използване ' + fmt(r.util * 100, 1) + '% · рязане ' + fmt(r.cut / 1000, 1) + ' м · кант ' + fmt(r.edge / 1000, 1) + ' м\n';
     r.res.forEach(function (g) {
@@ -2447,7 +2448,16 @@ html { touch-action: manipulation; }
   var timer = null;
   // Посока на рязане: в стари файлове няма такава настройка — там „остатък в края“ означава ивици надълго, иначе е свободно.
   function cutDirOf(s) { return s.cutDir === 'long' || s.cutDir === 'short' || s.cutDir === 'mix' ? s.cutDir : (s.remMode === 'edge' ? 'long' : 'mix'); }
-  function schedule() { clearTimeout(timer); timer = setTimeout(function () { run(250); }, 220); }
+  // Докато се въвеждат детайли (страница „Материали“ или „Детайли“), разкроят не се смята: той се смята, когато се отвори „Резултат“ или нещо го поиска.
+  var resDirty = false;
+  function ensureFresh() { if (!resDirty) return; resDirty = false; deepToken++; render(compute(350)); }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      if (curPage !== 'res') { save(); resDirty = true; deepToken++; haltWorkers(); setDeepBusy(false); var pg = $('#prog'); if (pg) pg.textContent = ''; return; }
+      run(250);
+    }, 220);
+  }
   var deepToken = 0;
   var EFFORT_MS = { fast: 8000, mid: 30000, max: 150000 };
   function effortMs() { var v = 'fast'; try { v = localStorage.getItem('razkroy-effort') || 'fast'; } catch (e) {} return EFFORT_MS[v] || 8000; }
@@ -3436,6 +3446,7 @@ html { touch-action: manipulation; }
 
   /* ---------- Печат / PDF за цеха ---------- */
   function buildPrint() {
+    ensureFresh();
     if (!lastResult || !lastResult.res.length) return false;
     var r = lastResult, d = new Date(), date = p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear();
     var title = String(state.name || '').trim() || 'Разкрой', h = '', saved = showCuts;
@@ -3525,6 +3536,7 @@ html { touch-action: manipulation; }
   var prevState = null;
   function p2(n) { return n < 10 ? '0' + n : '' + n; }
   function exportData() {
+    ensureFresh();
     return { app: 'razkroy', v: 1, saved: new Date().toISOString(), name: state.name || '', s: state.s, materials: state.materials, parts: state.parts, presets: PRESETS, manual: state.manual || {}, locked: state.locked || {}, layout: { v: 1, m: layoutPack() } };
   }
   function fileName() {
@@ -3582,6 +3594,7 @@ html { touch-action: manipulation; }
     });
     try { localStorage.setItem('razkroy-page', name); } catch (e) {}
     if (!noScroll) window.scrollTo(0, 0);
+    if (name === 'res' && resDirty) { resDirty = false; run(350); }
   }
   showPage(curPage, true);
   (function () {
@@ -3968,7 +3981,7 @@ html { touch-action: manipulation; }
   })();
 
   /* ---- горна лента: менюта ---- */
-  var APP_VERSION = '113';
+  var APP_VERSION = '114';
   (function () {
     var m = document.getElementById('fileMsg'), t = null; if (!m || !window.MutationObserver) return;
     new MutationObserver(function () { m.title = m.textContent; clearTimeout(t); if (m.textContent) t = setTimeout(function () { m.textContent = ''; }, /^⚠/.test(m.textContent) ? 60000 : 9000); }).observe(m, { childList: true, characterData: true, subtree: true });
