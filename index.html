@@ -1454,7 +1454,7 @@ html { touch-action: manipulation; }
   // „Остатъкът първо“: най-празният лист се изпразва колкото е възможно - детайл от него се опитва да влезе в друг лист
   // (той се подрежда наново заедно с детайла). Така последният лист има най-малко детайли, а остатъкът му е най-цял.
   // Позволено е малко повече рязане (общо до 9 м за целия материал); ако листът се изпразни докрай, отпада цял лист.
-  function squeezeLast(st, c) {
+  function* squeezeLast(st, c) {
     if (!c || !(st.tidy & 1) || st.machine !== 'saw' || c.bins.length < 2) return c;
     var rnd = makeRng(4242), t0 = performance.now(), cur = c, moved = true, spent = 0, BUDGET = 9000;
     var tv = dirVert(st.tidy, st.W, st.H), LW = tv ? st.H : st.W, LH = tv ? st.W : st.H;
@@ -1485,6 +1485,7 @@ html { touch-action: manipulation; }
         bins.forEach(function (b, j) { if (j !== bi && b.W * b.H - b.used >= pa) order.push(j); });
         order.sort(function (a, b) { return (bins[b].W * bins[b].H - bins[b].used) - (bins[a].W * bins[a].H - bins[a].used); });
         for (var oj = 0; oj < order.length && !moved; oj++) {
+          yield;
           var bj = order[oj], B = bins[bj];
           var nb = pack(B.items.map(function (it) { return it.p; }).concat([mv.p]));
           if (!nb) continue;
@@ -1508,7 +1509,7 @@ html { touch-action: manipulation; }
   // „Двойки листове“: най-празният лист и всеки друг лист се подреждат наново заедно (малка отделна задача само за тях двата),
   // с тежест към това единият да остане възможно най-празен. Взема се само ако последният лист се изпразва и рязането не нараства много.
   var PAIR_MS = 550;
-  function pairOpt(st, c, msEach) {
+  function* pairOpt(st, c, msEach) {
     if (!c || !(st.tidy & 1) || st.machine !== 'saw' || c.bins.length < 2) return c;
     var cur = c, spent = 0, BUDGET = 9000, t0 = performance.now(), seq = 0, rnd = makeRng(9191), em = typeof effortMs === 'function' ? effortMs() : 8000, CAP = em <= 8000 ? 4500 : em <= 30000 ? 7000 : 10000;
     function sumCut(list) { var t = 0; list.forEach(function (b) { t += b.cutLen || 0; }); return t; }
@@ -1553,33 +1554,41 @@ html { touch-action: manipulation; }
         var bn = cur.bins, ei = emptiest(bn), bj = bn.indexOf(keep[oj]);
         if (bj < 0 || bj === ei) continue;
         if (tryGroup([ei, bj].sort(function (a, b) { return a - b; }), msEach)) any = true;
+        yield;
       }
       if (cur.bins.length > 2) {
         for (var tr = 0; tr < 4 && performance.now() - t0 < CAP; tr++) {
           var bn2 = cur.bins, e2 = emptiest(bn2), o1 = Math.floor(rnd() * bn2.length), o2 = Math.floor(rnd() * bn2.length);
           if (o1 === e2 || o2 === e2 || o1 === o2) continue;
           if (tryGroup([e2, o1, o2].sort(function (a, b) { return a - b; }), msEach * 1.6)) any = true;
+          yield;
         }
       }
       if (!any) break;
     }
     return cur;
   }
-  function tidyLast(st, c) {
+  function* tidyLast(st, c) {
     if (!c || !(st.tidy & 1) || st.machine !== 'saw' || c.bins.length < 2) return c;
     var rnd = makeRng(777), best = c, bsc = scoreBins(c.bins, st.machine, st.trimOn, st.prio, true, st.tidy), t0 = performance.now(), k;
     for (k = 0; k < 12 && performance.now() - t0 < 1500; k++) {
       var r = srStep(st, rnd, true, c);
       if (r && r.sc < bsc) { best = r; bsc = r.sc; }
+      yield;
     }
     return best;
   }
-  function tidyFinish(list) {
-    list.forEach(function (st) {
-      if (st.frozen || !(st.tidy & 1) || !st.best) return;
-      var c = shown(st), r = tidyLast(st, pairOpt(st, squeezeLast(st, c), PAIR_MS));
+  // Довършване на подреждането: работи на части (всяка до около секунда), за да не замръзва страницата и другите програми в KRAFTPROJECT.
+  function* tidyFinish(list) {
+    for (var li = 0; li < list.length; li++) {
+      var st = list[li];
+      if (st.frozen || !(st.tidy & 1) || !st.best) continue;
+      var c = shown(st), r = yield* squeezeLast(st, c);
+      r = yield* pairOpt(st, r, PAIR_MS);
+      r = yield* tidyLast(st, r);
       if (r !== c) { st.best = r; st.polBest = r; }
-    });
+      yield;
+    }
   }
   function shown(st) { return st.polBest && st.best && st.polBest.bins.length <= st.best.bins.length ? st.polBest : st.best; }
   // Обмен на резултати между ядрата: подреждането се предава като числа, а детайлите се свързват по номер.
@@ -2556,6 +2565,16 @@ html { touch-action: manipulation; }
       }
     } catch (e) {}
   }
+  // Пуска генератор на части: между частите браузърът може да обработва други събития.
+  function runSlices(gen, alive, done) {
+    function step() {
+      if (!alive()) return;
+      var t = performance.now(), r;
+      try { do { r = gen.next(); } while (!r.done && performance.now() - t < 300); } catch (err) { r = { done: true }; }
+      if (r.done) done(); else setTimeout(step, 0);
+    }
+    step();
+  }
   function deepen(totalMs, notify) {
     var my = ++deepToken, t0 = performance.now(), prog = $('#prog'), lastWork = -1;
     startWorkers();
@@ -2574,12 +2593,12 @@ html { touch-action: manipulation; }
         if (was !== !!st.polish) workers.forEach(function (w) { w.postMessage({ cmd: 'polish', sig: st.sig, on: !!st.polish }); });
       });
       if (work.length !== lastWork) { lastWork = work.length; sendJobs(work); }
-      work.forEach(function (st) { st.improved = false; stepSolver(st, Math.max(100, 100 * lv.length / work.length)); if (st.improved) imp = true; sendBest(st); });
+      work.forEach(function (st) { st.improved = false; stepSolver(st, Math.max(30, Math.min(100, 450 / work.length))); if (st.improved) imp = true; sendBest(st); });
       if (imp) render(compute(0));
       var el = performance.now() - t0, close = lv.some(nearLB);
       var lim = close ? Math.max(totalMs, 40000) : totalMs;
       prog.textContent = 'Опитани подреждания: ' + fmt(totalTried()) + (workers.length ? ' · ядра: ' + (workers.length + 1) : '') + (el < lim ? (close && el >= totalMs ? ' · опитвам да спестя лист…' : ' · търся по-добро…') : ' · показано е най-доброто');
-      if (el < lim) setTimeout(tick, 0); else { haltWorkers(); tidyFinish(activeSolvers); render(compute(0)); setDeepBusy(false); if (notify) signalDone(); }
+      if (el < lim) setTimeout(tick, 0); else { haltWorkers(); prog.textContent = 'Довършвам подреждането…'; runSlices(tidyFinish(activeSolvers), function () { return my === deepToken; }, function () { render(compute(0)); setDeepBusy(false); if (notify) signalDone(); }); }
     }
     setDeepBusy(true);
     setTimeout(tick, 30);
@@ -3949,7 +3968,7 @@ html { touch-action: manipulation; }
   })();
 
   /* ---- горна лента: менюта ---- */
-  var APP_VERSION = '112';
+  var APP_VERSION = '113';
   (function () {
     var m = document.getElementById('fileMsg'), t = null; if (!m || !window.MutationObserver) return;
     new MutationObserver(function () { m.title = m.textContent; clearTimeout(t); if (m.textContent) t = setTimeout(function () { m.textContent = ''; }, /^⚠/.test(m.textContent) ? 60000 : 9000); }).observe(m, { childList: true, characterData: true, subtree: true });
