@@ -3886,6 +3886,20 @@ html { touch-action: manipulation; }
       } catch (err) { $('#fileMsg').textContent = 'Файлът не може да се отвори.'; }
     });
   }
+  // Отваряне отвън (KRAFTPROJECT подава файла при двоен клик или плъзгане): дръжка на файл (FileSystemFileHandle) или обикновен File.
+  window.kraftOpen = async function (h) {
+    if (!h) return false;
+    launched = true; if (startClose) startClose();
+    if (typeof h.getFile === 'function') {
+      var rd4; try { rd4 = await readHandle(h); } catch (er) { openFailed(h.name, er); return false; }
+      var ok = loadText(rd4.t, rd4.f.name);
+      if (ok) { fileHandle = typeof h.createWritable === 'function' ? h : null; if (fileHandle) $('#saveAs').hidden = false; appPath = null; softName = fileHandle ? null : rd4.f.name; }
+      showFileTag(); return ok;
+    }
+    var t = await h.text(), ok2 = loadText(t, h.name);
+    if (ok2) { fileHandle = null; appPath = null; softName = h.name; }
+    showFileTag(); return ok2;
+  };
 
   // Добавяне на детайли от друг .kcut към отворения разкрой — по избор на материали.
   function addFromText(text, label) {
@@ -3981,7 +3995,7 @@ html { touch-action: manipulation; }
   })();
 
   /* ---- горна лента: менюта ---- */
-  var APP_VERSION = '114';
+  var APP_VERSION = '115';
   (function () {
     var m = document.getElementById('fileMsg'), t = null; if (!m || !window.MutationObserver) return;
     new MutationObserver(function () { m.title = m.textContent; clearTimeout(t); if (m.textContent) t = setTimeout(function () { m.textContent = ''; }, /^⚠/.test(m.textContent) ? 60000 : 9000); }).observe(m, { childList: true, characterData: true, subtree: true });
